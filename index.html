@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VoxaP2P — Serverless P2P Voice &amp; Screen Share</title>
+
+  <!-- Шрифт Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN и конфигурация палитры -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            discord: {
+              darkest: '#1e1f22',
+              darker: '#2b2d31',
+              base: '#313338',
+              elevated: '#383a40',
+              hover: '#3f4147',
+              blurple: '#5865f2',
+              blurpleHover: '#4752c4',
+              green: '#23a55a',
+              red: '#da373c',
+              amber: '#f0b232',
+              text: '#dbdee1',
+              muted: '#949ba4',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Пользовательские стили -->
+  <link rel="stylesheet" href="styles.css" />
+
+  <!-- MQTT.js для бессерверного сигналинга через открытые публичные WSS-брокеры -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
+</head>
+<body class="h-[100dvh] w-screen flex flex-col select-none bg-discord-darkest text-discord-text">
+
+  <!-- ==================== КОНТЕЙНЕР УВЕДОМЛЕНИЙ (TOASTS) ==================== -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-xs sm:max-w-sm pointer-events-none"></div>
+
+  <!-- ==================== ЭКРАН ВХОДА / ЛОББИ ==================== -->
+  <div id="lobby-screen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-to-br from-[#16171a] via-[#1e1f22] to-[#232638] overflow-y-auto">
+    <div class="w-full max-w-md bg-discord-darker border border-white/10 rounded-2xl shadow-2xl p-6 sm:p-8 my-auto">
+      <!-- Логотип -->
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-12 h-12 rounded-2xl bg-discord-blurple flex items-center justify-center shadow-lg shadow-discord-blurple/30 shrink-0">
+          <svg class="w-7 h-7 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-2xl font-extrabold tracking-tight text-white">VoxaP2P</h1>
+          <p class="text-xs text-discord-muted">Прямой WebRTC аудиочат и стрим без своего сервера</p>
+        </div>
+      </div>
+
+      <!-- Предупреждение о незащищенном контексте (file:// или http:// не localhost) -->
+      <div id="insecure-warning" class="hidden mb-4 p-3 rounded-xl bg-discord-amber/15 border border-discord-amber/40 text-xs text-amber-200 leading-relaxed">
+        <strong>Внимание:</strong> Страница открыта без HTTPS (и не на localhost). Браузер может заблокировать микрофон и захват экрана. Запустите проект через <code class="bg-black/30 px-1 rounded">localhost</code> или разместите на GitHub Pages / Netlify.
+      </div>
+
+      <!-- Форма входа -->
+      <div class="space-y-4">
+        <div>
+          <label for="input-nick" class="block text-xs font-semibold uppercase tracking-wider text-discord-muted mb-1.5">Ваш никнейм</label>
+          <input id="input-nick" type="text" maxlength="24" placeholder="Например: Алексей"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-white placeholder-discord-muted/60 focus:outline-none focus:border-discord-blurple focus:ring-2 focus:ring-discord-blurple/30 transition" />
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="input-room" class="block text-xs font-semibold uppercase tracking-wider text-discord-muted">ID комнаты</label>
+            <button id="btn-gen-room" type="button" class="text-xs text-discord-blurple hover:text-indigo-400 font-medium transition">Случайный ID</button>
+          </div>
+          <input id="input-room" type="text" maxlength="40" placeholder="squad-42"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-white placeholder-discord-muted/60 focus:outline-none focus:border-discord-blurple focus:ring-2 focus:ring-discord-blurple/30 transition" />
+        </div>
+
+        <div>
+          <label for="input-password" class="block text-xs font-semibold uppercase tracking-wider text-discord-muted mb-1.5">
+            Пароль комнаты <span class="normal-case font-normal text-discord-muted/70">(опционально — E2E шифрование сигналинга)</span>
+          </label>
+          <input id="input-password" type="password" maxlength="48" placeholder="Оставьте пустым для открытого входа"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-white placeholder-discord-muted/60 focus:outline-none focus:border-discord-blurple focus:ring-2 focus:ring-discord-blurple/30 transition" />
+        </div>
+
+        <!-- Краткое пояснение архитектуры -->
+        <div class="p-3 rounded-xl bg-discord-darkest/80 border border-white/5 text-xs text-discord-muted flex items-start gap-2.5">
+          <svg class="w-4 h-4 text-discord-green shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          </svg>
+          <div>
+            <span class="text-white font-medium">100% P2P аудио и видео.</span> Публичный открытый MQTT-брокер используется только 1 секунду для пробития NAT (UDP Hole Punching).
+          </div>
+        </div>
+
+        <button id="btn-join" type="button"
+          class="w-full py-3 px-4 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover active:scale-[0.99] text-white font-semibold shadow-lg shadow-discord-blurple/25 transition flex items-center justify-center gap-2 min-h-[48px]">
+          <span>Подключиться к каналу</span>
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+          </svg>
+        </button>
+
+        <button id="btn-lobby-settings" type="button"
+          class="w-full py-2.5 px-4 rounded-xl bg-discord-elevated hover:bg-discord-hover text-xs font-medium text-discord-text transition flex items-center justify-center gap-2">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+          <span>Настройки устройств, STUN/TURN и брокера</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ОСНОВНОЙ ИНТЕРФЕЙС ПРИЛОЖЕНИЯ ==================== -->
+  <div id="app-shell" class="hidden flex-1 flex flex-col h-full overflow-hidden">
+
+    <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
+    <header class="h-13 min-h-[52px] px-3 sm:px-4 bg-discord-darker border-b border-black/30 flex items-center justify-between gap-2 shrink-0 z-20">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <!-- Мобильная кнопка меню участников -->
+        <button id="btn-mobile-sidebar" class="lg:hidden p-2 rounded-lg hover:bg-discord-hover text-discord-muted hover:text-white transition" title="Участники">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-discord-muted font-bold text-lg">#</span>
+          <h2 id="header-room-name" class="font-bold text-white truncate text-sm sm:text-base">Комната</h2>
+          <span id="header-lock-badge" class="hidden px-1.5 py-0.5 rounded-md bg-discord-green/20 text-discord-green text-[10px] font-semibold uppercase tracking-wide shrink-0">E2E</span>
+        </div>
+
+        <!-- Статус сигналинга -->
+        <div id="signaling-status" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-discord-darkest text-xs text-discord-muted border border-white/5 shrink-0">
+          <span id="signaling-dot" class="w-2 h-2 rounded-full bg-discord-amber animate-pulse"></span>
+          <span id="signaling-label">Подключение...</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Скопировать ссылку-приглашение -->
+        <button id="btn-copy-invite" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-discord-blurple/20 hover:bg-discord-blurple/35 text-indigo-300 hover:text-white text-xs font-semibold transition flex items-center gap-1.5 min-h-[36px]">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+          </svg>
+          <span class="hidden sm:inline">Пригласить</span>
+        </button>
+
+        <!-- Переключатель чата -->
+        <button id="btn-toggle-chat" class="relative p-2 rounded-lg bg-discord-elevated hover:bg-discord-hover text-discord-text transition min-h-[36px] min-w-[36px] flex items-center justify-center" title="Текстовый P2P чат">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+          </svg>
+          <span id="chat-unread-badge" class="hidden absolute -top-1 -right-1 w-4 h-4 rounded-full bg-discord-red text-white text-[10px] font-bold flex items-center justify-center">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- РАБОЧАЯ ОБЛАСТЬ (ЛЕВАЯ ПАНЕЛЬ + СЦЕНА + ПРАВЫЙ ЧАТ) -->
+    <div class="flex-1 flex overflow-hidden relative">
+
+      <!-- БЭКДРОП ДЛЯ МОБИЛЬНЫХ ПАНЕЛЕЙ -->
+      <div id="mobile-backdrop" class="hidden fixed inset-0 bg-black/60 z-30 lg:hidden"></div>
+
+      <!-- ЛЕВАЯ ПАНЕЛЬ: ГОЛОСОВОЙ КАНАЛ И УЧАСТНИКИ -->
+      <aside id="left-sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-72 bg-discord-darker border-r border-black/30 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out">
+        <div class="p-3 border-b border-black/20 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <svg class="w-4 h-4 text-discord-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            </svg>
+            <span class="text-xs font-bold uppercase tracking-wider text-discord-muted">Голосовой канал</span>
+          </div>
+          <span id="peer-count-badge" class="px-2 py-0.5 rounded-full bg-discord-darkest text-xs font-semibold text-discord-muted">1 / 6</span>
+        </div>
+
+        <!-- Список участников с индивидуальными ползунками громкости -->
+        <div id="sidebar-participants" class="flex-1 overflow-y-auto p-2 space-y-1.5"></div>
+
+        <!-- Информационный блок текущего аудиовыхода и изоляции -->
+        <div class="px-3 py-2 bg-discord-darkest/60 border-t border-black/20 text-[11px] text-discord-muted space-y-1">
+          <div class="flex items-center justify-between">
+            <span>Режим микрофона:</span>
+            <span id="sidebar-mic-mode" class="text-white font-medium">Голос (VAD)</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span>Анти-эхо стрима:</span>
+            <span id="sidebar-ducker-state" class="text-discord-green font-medium">Готово</span>
+          </div>
+        </div>
+
+        <!-- НИЖНИЙ ДОК ПОЛЬЗОВАТЕЛЯ -->
+        <div class="p-2.5 bg-[#232428] border-t border-black/30 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="self-dock-avatar" class="w-9 h-9 rounded-full bg-discord-blurple flex items-center justify-center font-bold text-white text-sm shrink-0 relative">
+              <span>Я</span>
+              <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-discord-green border-2 border-[#232428]"></span>
+            </div>
+            <div class="min-w-0">
+              <div id="self-dock-nick" class="text-sm font-semibold text-white truncate">Вы</div>
+              <div id="self-dock-status" class="text-[11px] text-discord-green truncate">В сети • P2P</div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1 shrink-0">
+            <button id="dock-btn-mute" class="p-2 rounded-lg hover:bg-discord-hover text-discord-text transition" title="Микрофон (M)"></button>
+            <button id="dock-btn-deafen" class="p-2 rounded-lg hover:bg-discord-hover text-discord-text transition" title="Отключить весь звук (D)"></button>
+            <button id="dock-btn-settings" class="p-2 rounded-lg hover:bg-discord-hover text-discord-text transition" title="Настройки">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ЦЕНТРАЛЬНАЯ СЦЕНА: СТРИМ ЭКРАНА + СЕТКА УЧАСТНИКОВ -->
+      <main class="flex-1 flex flex-col bg-discord-base overflow-hidden relative">
+
+        <!-- БАННЕР АКТИВНОГО СОБСТВЕННОГО СТРИМА И ИЗОЛЯЦИИ ГОЛОСА -->
+        <div id="local-stream-banner" class="hidden px-3 sm:px-4 py-2 bg-[#1a1c22] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-discord-red/20 text-red-400 font-bold uppercase tracking-wide">
+              <span class="w-2 h-2 rounded-full bg-discord-red animate-pulse"></span>
+              LIVE
+            </span>
+            <span id="local-stream-isolation-badge" class="px-2 py-0.5 rounded-md font-medium"></span>
+            <span id="local-stream-stats" class="text-discord-muted hidden sm:inline"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-quick-ducker" class="hidden px-2.5 py-1 rounded-lg bg-discord-amber/20 hover:bg-discord-amber/30 text-amber-300 font-medium transition">
+              Включить Анти-эхо Ducker
+            </button>
+            <button id="btn-stop-screen-banner" class="px-2.5 py-1 rounded-lg bg-discord-red hover:bg-red-600 text-white font-semibold transition">
+              Остановить стрим
+            </button>
+          </div>
+        </div>
+
+        <!-- ОБЛАСТЬ ПРОСМОТРА СТРИМА ЭКРАНА -->
+        <section id="stream-stage" class="hidden flex-1 flex flex-col bg-black/90 relative min-h-0 overflow-hidden">
+          <!-- Переключатель стримов -->
+          <div id="stream-tabs" class="flex items-center gap-2 px-3 py-2 bg-black/70 border-b border-white/10 overflow-x-auto shrink-0"></div>
+
+          <!-- Контейнер видео -->
+          <div id="stream-video-wrapper" class="flex-1 relative flex items-center justify-center min-h-0 overflow-hidden group">
+            <video id="stream-video" autoplay playsinline class="w-full h-full object-contain bg-black"></video>
+
+            <div id="stream-overlay-info" class="absolute top-3 left-3 flex items-center gap-2 pointer-events-none">
+              <span id="stream-owner-pill" class="px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur text-xs font-semibold text-white border border-white/10"></span>
+              <span id="stream-quality-pill" class="px-2 py-1 rounded-lg bg-black/70 backdrop-blur text-[11px] text-discord-muted border border-white/10"></span>
+            </div>
+
+            <!-- Нижняя панель управления плеером стрима -->
+            <div class="absolute bottom-3 left-1/2 -translate-x-1/2 w-[94%] max-w-xl px-3 sm:px-4 py-2 rounded-2xl bg-[#111214]/85 backdrop-blur-md border border-white/10 flex items-center justify-between gap-3 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200">
+              <!-- Отдельная громкость звука стрима -->
+              <div id="stream-audio-controls" class="flex items-center gap-2.5 flex-1 min-w-0">
+                <button id="btn-stream-mute" class="p-1.5 rounded-lg hover:bg-white/10 text-white transition shrink-0" title="Звук стрима (отдельно от голоса)"></button>
+                <div class="flex flex-col flex-1 max-w-[170px]">
+                  <div class="flex items-center justify-between text-[10px] text-discord-muted mb-0.5">
+                    <span>Звук стрима</span>
+                    <span id="stream-vol-label" class="text-white font-semibold">100%</span>
+                  </div>
+                  <input id="stream-vol-slider" type="range" min="0" max="200" value="100" class="voxa-slider w-full" />
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="btn-stream-pip" class="p-2 rounded-lg hover:bg-white/10 text-discord-text hover:text-white transition" title="Картинка в картинке (PiP)">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm8 6h6v4h-6v-4z" />
+                  </svg>
+                </button>
+                <button id="btn-stream-fullscreen" class="p-2 rounded-lg hover:bg-white/10 text-discord-text hover:text-white transition" title="На весь экран">
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- СЕТКА КАРТОЧЕК УЧАСТНИКОВ -->
+        <section id="voice-grid-wrapper" class="flex-1 overflow-y-auto p-3 sm:p-5 flex flex-col">
+          <div id="voice-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4 my-auto w-full max-w-5xl mx-auto"></div>
+        </section>
+
+        <!-- МОБИЛЬНАЯ КНОПКА PUSH-TO-TALK -->
+        <div id="ptt-touch-bar" class="hidden px-4 py-2 bg-discord-darker/90 border-t border-white/5 flex justify-center shrink-0">
+          <button id="btn-ptt-hold" type="button"
+            class="w-full max-w-sm py-3 px-6 rounded-2xl bg-discord-elevated border border-white/15 text-white font-bold text-sm tracking-wide active:bg-discord-green active:border-discord-green transition touch-none">
+            Удерживайте, чтобы говорить (<span id="ptt-key-hint">Space</span>)
+          </button>
+        </div>
+
+        <!-- НИЖНЯЯ ПАНЕЛЬ УПРАВЛЕНИЯ ЗВОНКОМ -->
+        <footer class="px-3 py-3 bg-[#1e1f22]/90 border-t border-black/30 flex items-center justify-center gap-2.5 sm:gap-3.5 shrink-0">
+          <button id="btn-mute" class="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-discord-elevated hover:bg-discord-hover text-white flex items-center justify-center transition shadow-md" title="Вкл/Выкл микрофон (M)"></button>
+
+          <button id="btn-deafen" class="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-discord-elevated hover:bg-discord-hover text-white flex items-center justify-center transition shadow-md" title="Отключить весь звук (D)"></button>
+
+          <button id="btn-screen-share" class="h-12 px-4 sm:px-5 rounded-2xl bg-discord-elevated hover:bg-discord-hover text-white font-semibold text-sm flex items-center justify-center gap-2 transition shadow-md" title="Трансляция экрана со звуком">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+            <span id="btn-screen-label" class="hidden sm:inline">Стрим экрана</span>
+          </button>
+
+          <button id="btn-open-settings" class="w-12 h-12 rounded-2xl bg-discord-elevated hover:bg-discord-hover text-white flex items-center justify-center transition shadow-md" title="Настройки аудио и сети">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+            </svg>
+          </button>
+
+          <button id="btn-leave" class="w-12 h-12 sm:w-14 sm:h-12 rounded-2xl bg-discord-red hover:bg-red-600 text-white flex items-center justify-center transition shadow-md shadow-discord-red/25" title="Покинуть голосовой канал">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16 8l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M5 3a2 2 0 00-2 2v1c0 8.284 6.716 15 15 15h1a2 2 0 002-2v-3.28a1 1 0 00-.684-.948l-4.493-1.498a1 1 0 00-1.21.502l-1.13 2.257a11.042 11.042 0 01-5.516-5.517l2.257-1.128a1 1 0 00.502-1.21L9.228 3.683A1 1 0 008.279 3H5z" />
+            </svg>
+          </button>
+        </footer>
+      </main>
+
+      <!-- ПРАВАЯ ПАНЕЛЬ: P2P ТЕКСТОВЫЙ ЧАТ -->
+      <aside id="chat-sidebar" class="hidden fixed lg:static inset-y-0 right-0 z-40 w-80 max-w-[90vw] bg-discord-darker border-l border-black/30 flex flex-col">
+        <div class="p-3 border-b border-black/20 flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold text-white flex items-center gap-1.5">
+              <span>P2P Текстовый чат</span>
+            </h3>
+            <p class="text-[11px] text-discord-muted">Напрямую через WebRTC DataChannel</p>
+          </div>
+          <button id="btn-close-chat" class="p-1.5 rounded-lg hover:bg-discord-hover text-discord-muted hover:text-white transition">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-3 select-text">
+          <div class="text-center text-xs text-discord-muted/80 py-4 px-2 bg-discord-darkest/50 rounded-xl border border-white/5">
+            Сообщения передаются напрямую между участниками без сервера и не сохраняются на сторонних серверах.
+          </div>
+        </div>
+
+        <form id="chat-form" class="p-3 border-t border-black/20 bg-discord-darker">
+          <div class="flex items-center gap-2 bg-discord-elevated rounded-xl px-3 py-1.5 border border-white/5 focus-within:border-discord-blurple transition">
+            <input id="chat-input" type="text" maxlength="800" autocomplete="off" placeholder="Написать в комнату..."
+              class="flex-1 bg-transparent text-sm text-white placeholder-discord-muted focus:outline-none py-1.5" />
+            <button type="submit" class="p-2 rounded-lg bg-discord-blurple hover:bg-discord-blurpleHover text-white transition shrink-0">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+              </svg>
+            </button>
+          </div>
+        </form>
+      </aside>
+
+    </div>
+  </div>
+
+  <!-- ==================== МОДАЛКА: НАСТРОЙКИ СТРИМА ЭКРАНА ==================== -->
+  <div id="modal-screen" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
+    <div class="w-full max-w-lg bg-discord-darker border border-white/10 rounded-2xl shadow-2xl overflow-hidden my-auto">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-discord-blurple/20 text-discord-blurple flex items-center justify-center">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-white">Запуск трансляции экрана</h3>
+            <p class="text-xs text-discord-muted">Настройте качество и изоляцию голосов участников</p>
+          </div>
+        </div>
+        <button id="btn-close-screen-modal" class="p-2 rounded-lg hover:bg-discord-hover text-discord-muted hover:text-white">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+        <!-- Памятка по исключению голосов -->
+        <div class="p-3.5 rounded-xl bg-discord-green/10 border border-discord-green/30 text-xs space-y-1.5">
+          <div class="font-bold text-emerald-300 flex items-center gap-1.5">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            Как гарантированно исключить голоса участников из стрима:
+          </div>
+          <ul class="list-disc list-inside text-discord-text/90 space-y-1 leading-relaxed">
+            <li><strong>Лучший способ (Chrome / Edge):</strong> выберите в окне браузера <strong>«Вкладка»</strong> и поставьте галочку «Предоставить доступ к аудио». Голоса из нашей вкладки туда физически не попадут.</li>
+            <li><strong>Если стримите «Весь экран» (игру):</strong> включите ниже <em>Анти-эхо Voice Ducker</em> (приглушает звук стрима, пока говорят друзья) либо выберите отдельное устройство вывода голосов (<code class="bg-black/30 px-1 rounded">setSinkId</code>) в Настройках.</li>
+          </ul>
+        </div>
+
+        <!-- Разрешение и FPS -->
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-discord-muted uppercase mb-1.5">Разрешение</label>
+            <select id="screen-res" class="w-full px-3 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple">
+              <option value="720">720p (Оптимально P2P)</option>
+              <option value="1080" selected>1080p (Full HD)</option>
+              <option value="auto">Исходное экрана</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-discord-muted uppercase mb-1.5">Частота кадров</label>
+            <select id="screen-fps" class="w-full px-3 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple">
+              <option value="15">15 FPS (Текст / Презентация)</option>
+              <option value="30" selected>30 FPS (Сбалансировано)</option>
+              <option value="60">60 FPS (Плавное видео / Игры)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Битрейт -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-xs font-semibold text-discord-muted uppercase">Макс. видео-битрейт на участника</label>
+            <span id="screen-bitrate-label" class="text-xs font-bold text-white">2.5 Мбит/с</span>
+          </div>
+          <input id="screen-bitrate" type="range" min="800" max="6000" step="200" value="2500" class="voxa-slider w-full" />
+          <p class="text-[11px] text-discord-muted mt-1">В P2P-комнате на N человек ваш исходящий канал умножается на N−1.</p>
+        </div>
+
+        <!-- Опции звука и Анти-эхо -->
+        <div class="space-y-2.5 pt-1 border-t border-white/10">
+          <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-discord-darkest/80 border border-white/5 cursor-pointer">
+            <div>
+              <div class="text-sm font-semibold text-white">Захватывать звук экрана / вкладки</div>
+              <div class="text-xs text-discord-muted">Высококачественный стерео-поток (Opus 48 kHz)</div>
+            </div>
+            <input id="screen-with-audio" type="checkbox" checked class="w-5 h-5 accent-discord-blurple rounded" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-discord-darkest/80 border border-white/5 cursor-pointer">
+            <div>
+              <div class="text-sm font-semibold text-white">Smart Voice Ducker (Анти-эхо для всего экрана)</div>
+              <div class="text-xs text-discord-muted">Автоматически приглушает звук стрима, когда говорят собеседники (активируется при захвате всего монитора)</div>
+            </div>
+            <input id="screen-auto-ducker" type="checkbox" checked class="w-5 h-5 accent-discord-blurple rounded" />
+          </label>
+
+          <div id="ducker-strength-row" class="px-3 py-2 rounded-xl bg-discord-darkest/50 flex items-center justify-between gap-3">
+            <span class="text-xs text-discord-muted">Глубина подавления при речи:</span>
+            <select id="screen-ducker-depth" class="px-2.5 py-1.5 rounded-lg bg-discord-elevated text-xs text-white border border-white/10 focus:outline-none">
+              <option value="0.25">Мягко (−12 дБ)</option>
+              <option value="0.08" selected>Сильно (−22 дБ, рекомендуется)</option>
+              <option value="0.01">Максимум (почти мьют −40 дБ)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-4 bg-discord-darkest/60 border-t border-white/10 flex items-center justify-end gap-2.5">
+        <button id="btn-cancel-screen" class="px-4 py-2.5 rounded-xl bg-discord-elevated hover:bg-discord-hover text-sm font-medium text-white transition">Отмена</button>
+        <button id="btn-start-screen-confirm" class="px-5 py-2.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-sm font-semibold text-white shadow-lg shadow-discord-blurple/25 transition">
+          Выбрать экран / вкладку
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== МОДАЛКА: НАСТРОЙКИ ==================== -->
+  <div id="modal-settings" class="hidden fixed inset-0 z-[75] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
+    <div class="w-full max-w-xl bg-discord-darker border border-white/10 rounded-2xl shadow-2xl overflow-hidden my-auto flex flex-col max-h-[90vh]">
+      <div class="px-5 py-4 border-b border-white/10 flex items-center justify-between shrink-0">
+        <h3 class="text-base font-bold text-white">Настройки VoxaP2P</h3>
+        <button id="btn-close-settings" class="p-2 rounded-lg hover:bg-discord-hover text-discord-muted hover:text-white">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Вкладки настроек -->
+      <div class="px-5 pt-3 flex gap-2 border-b border-white/10 shrink-0">
+        <button data-tab="audio" class="settings-tab px-3 py-2 text-xs font-semibold border-b-2 border-discord-blurple text-white transition">Аудио и PTT</button>
+        <button data-tab="network" class="settings-tab px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-discord-muted hover:text-white transition">Сеть (STUN / TURN / Брокер)</button>
+      </div>
+
+      <!-- Контент вкладок -->
+      <div class="p-5 overflow-y-auto space-y-5 flex-1">
+        <!-- ВКЛАДКА АУДИО -->
+        <div id="settings-panel-audio" class="space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase text-discord-muted">Устройства ввода и вывода</span>
+            <button id="btn-refresh-devices" type="button" class="text-xs text-discord-blurple hover:text-indigo-400 font-medium">Обновить список</button>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-discord-text mb-1.5">Микрофон</label>
+            <select id="select-mic" class="w-full px-3 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple">
+              <option value="">По умолчанию</option>
+            </select>
+            <div class="mt-2 h-2 w-full rounded-full bg-discord-darkest overflow-hidden">
+              <div id="settings-mic-meter" class="h-full w-0 bg-discord-green transition-[width] duration-75"></div>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-discord-text mb-1.5">
+              Устройство вывода для ГОЛОСОВ участников <span class="text-discord-muted">(setSinkId — Chrome/Edge)</span>
+            </label>
+            <select id="select-speaker" class="w-full px-3 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple">
+              <option value="">Системное по умолчанию</option>
+            </select>
+            <p id="sinkid-note" class="text-[11px] text-discord-muted mt-1">
+              Совет: если направить голоса на отдельное устройство (например, USB-наушники или виртуальный кабель), они не попадут в захват системного звука.
+            </p>
+          </div>
+
+          <!-- Обработка микрофона -->
+          <div class="space-y-2 pt-2 border-t border-white/10">
+            <div class="text-xs font-semibold uppercase text-discord-muted mb-2">Обработка голоса</div>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-discord-darkest/70 cursor-pointer">
+              <span class="text-sm text-white">Шумоподавление (Noise Suppression)</span>
+              <input id="opt-noise" type="checkbox" checked class="w-4 h-4 accent-discord-blurple" />
+            </label>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-discord-darkest/70 cursor-pointer">
+              <span class="text-sm text-white">Эхоподавление микрофона (AEC)</span>
+              <input id="opt-echo" type="checkbox" checked class="w-4 h-4 accent-discord-blurple" />
+            </label>
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-discord-darkest/70 cursor-pointer">
+              <span class="text-sm text-white">Авторегулировка усиления (AGC)</span>
+              <input id="opt-agc" type="checkbox" checked class="w-4 h-4 accent-discord-blurple" />
+            </label>
+          </div>
+
+          <!-- Режим ввода: VAD vs Push-to-Talk -->
+          <div class="space-y-3 pt-2 border-t border-white/10">
+            <div class="text-xs font-semibold uppercase text-discord-muted">Режим активации микрофона</div>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="flex items-center gap-2 p-3 rounded-xl bg-discord-darkest border border-white/10 cursor-pointer">
+                <input type="radio" name="mic-mode" value="vad" checked class="accent-discord-blurple" />
+                <div>
+                  <div class="text-xs font-bold text-white">Активация голосом</div>
+                  <div class="text-[10px] text-discord-muted">Свободные руки</div>
+                </div>
+              </label>
+              <label class="flex items-center gap-2 p-3 rounded-xl bg-discord-darkest border border-white/10 cursor-pointer">
+                <input type="radio" name="mic-mode" value="ptt" class="accent-discord-blurple" />
+                <div>
+                  <div class="text-xs font-bold text-white">Push-to-Talk</div>
+                  <div class="text-[10px] text-discord-muted">По нажатию клавиши</div>
+                </div>
+              </label>
+            </div>
+
+            <div id="ptt-config-row" class="hidden flex items-center justify-between p-3 rounded-xl bg-discord-darkest/80 border border-white/5">
+              <span class="text-xs text-discord-text">Клавиша Push-to-Talk:</span>
+              <button id="btn-bind-ptt" type="button" class="px-3 py-1.5 rounded-lg bg-discord-elevated hover:bg-discord-blurple text-xs font-bold text-white border border-white/10 transition">
+                Space
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ВКЛАДКА СЕТЬ (STUN / TURN / MQTT) -->
+        <div id="settings-panel-network" class="hidden space-y-4">
+          <div class="p-3 rounded-xl bg-discord-darkest/70 border border-white/5 text-xs text-discord-muted leading-relaxed">
+            По умолчанию используется чистый P2P (UDP Hole Punching) через бесплатные публичные STUN-серверы Google и Cloudflare. Если у вас строгий корпоративный/мобильный NAT, добавьте данные своего TURN-сервера ниже.
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold uppercase text-discord-muted mb-1.5">Публичный WSS MQTT-брокер (Сигналинг)</label>
+            <select id="select-broker" class="w-full px-3 py-2.5 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple">
+              <option value="auto">Автовыбор (EMQX → HiveMQ → Mosquitto)</option>
+              <option value="wss://broker.emqx.io:8084/mqtt">EMQX Public (wss://broker.emqx.io:8084/mqtt)</option>
+              <option value="wss://broker.hivemq.com:8884/mqtt">HiveMQ Public (wss://broker.hivemq.com:8884/mqtt)</option>
+              <option value="wss://test.mosquitto.org:8081/mqtt">Mosquitto Public (wss://test.mosquitto.org:8081/mqtt)</option>
+              <option value="custom">Свой WSS MQTT-брокер...</option>
+            </select>
+            <input id="input-custom-broker" type="text" placeholder="wss://my-broker.example.com:8084/mqtt"
+              class="hidden mt-2 w-full px-3 py-2 rounded-xl bg-discord-darkest border border-white/10 text-sm text-white focus:outline-none focus:border-discord-blurple" />
+          </div>
+
+          <div class="pt-2 border-t border-white/10 space-y-3">
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <div class="text-sm font-semibold text-white">Использовать свой TURN-сервер</div>
+                <div class="text-xs text-discord-muted">Резервный канал, если UDP Hole Punching не пробивается</div>
+              </div>
+              <input id="opt-use-turn" type="checkbox" class="w-5 h-5 accent-discord-blurple" />
+            </label>
+
+            <div id="turn-fields" class="hidden space-y-2.5 p-3 rounded-xl bg-discord-darkest/80 border border-white/5">
+              <div>
+                <label class="block text-[11px] text-discord-muted mb-1">TURN URL (например: turn:openrelay.metered.ca:80)</label>
+                <input id="input-turn-url" type="text" placeholder="turn:host:3478"
+                  class="w-full px-3 py-2 rounded-lg bg-discord-darker border border-white/10 text-xs text-white focus:outline-none focus:border-discord-blurple" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] text-discord-muted mb-1">Username</label>
+                  <input id="input-turn-user" type="text" placeholder="user"
+                    class="w-full px-3 py-2 rounded-lg bg-discord-darker border border-white/10 text-xs text-white focus:outline-none focus:border-discord-blurple" />
+                </div>
+                <div>
+                  <label class="block text-[11px] text-discord-muted mb-1">Credential / Password</label>
+                  <input id="input-turn-pass" type="password" placeholder="password"
+                    class="w-full px-3 py-2 rounded-lg bg-discord-darker border border-white/10 text-xs text-white focus:outline-none focus:border-discord-blurple" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-discord-darkest/60 border-t border-white/10 flex justify-end gap-2 shrink-0">
+        <button id="btn-save-settings" class="px-5 py-2.5 rounded-xl bg-discord-blurple hover:bg-discord-blurpleHover text-sm font-semibold text-white transition">
+          Сохранить и применить
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Скрытый контейнер для технических <audio> элементов (setSinkId и декодирование WebAudio в Chromium) -->
+  <div id="hidden-audio-sink" class="hidden"></div>
+
+  <!-- Точка входа ES-модулей приложения -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
