@@ -1,0 +1,98 @@
+/* ============================================================================
+ * VoxaP2P — Кастомные стили, скроллбары, ползунки громкости и анимации VAD
+ * ============================================================================ */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: #1e1f22;
+  color: #dbdee1;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Тонкие скроллбары в стиле Discord */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1a1b1e;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f4147;
+}
+
+/* Подсветка активного голоса (Voice Activity Detection) */
+.speaking-ring {
+  box-shadow: 0 0 0 3px #23a55a, 0 0 18px rgba(35, 165, 90, 0.45);
+  transition: box-shadow 0.08s ease-out;
+}
+
+.speaking-card {
+  border-color: #23a55a !important;
+  box-shadow: 0 0 0 2px rgba(35, 165, 90, 0.55), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+/* Кастомный ползунок громкости (0–200%) */
+input[type="range"].voxa-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: #4e5058;
+  outline: none;
+}
+
+input[type="range"].voxa-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].voxa-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+
+input[type="range"].voxa-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease;
+}
+
+/* Анимация появления уведомлений (toasts) */
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.toast-enter {
+  animation: slideInRight 0.22s ease-out forwards;
+}
